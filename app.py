@@ -1,7 +1,8 @@
-import streamlit as st
 import json
 import os
 import requests
+import streamlit as st
+
 from prompts import build_gemma_prompt
 from lm_client import generate_cad_json
 from validator import validate_json
@@ -11,212 +12,197 @@ from cad_generator import generate_dxf
 QUESTIONS = [
     "What is the plot width in feet?",
     "What is the plot height in feet?",
+    "How many floors or type of house?",
     "How many bedrooms do you need?",
     "How many bathrooms do you need?",
-    "Should bathrooms be attached, common, or both?",
-    "Do you need a living room / hall?",
-    "What should be the approximate living room size?",
-    "Do you need an open kitchen or closed kitchen?",
-    "What should be the approximate kitchen size?",
+    "Do you need a lift?",
+    "Do you need a staircase?",
+    "Do you need a living room?",
     "Do you need a dining area?",
-    "Do you need a balcony?",
-    "Do you need a utility/wash area?",
-    "Do you need a pooja room?",
-    "Do you need parking space?",
-    "What is the preferred main entrance direction?",
-    "Should bedrooms be placed privately away from entrance?",
+    "Do you need an open or closed kitchen?",
+    "Do you need a balcony or sitout?",
+    "Do you need parking?",
+    "Should bedrooms be private?",
     "Do you want wardrobes in bedrooms?",
-    "Do you want beds placed in bedrooms?",
-    "Do you want sofa, center table, and TV unit in living room?",
+    "Do you want beds in bedrooms?",
+    "Do you want sofa, center table, and TV unit?",
     "Do you need kitchen counter, stove, and sink?",
-    "How many windows should each bedroom have?",
-    "Should bathrooms have ventilation windows?",
-    "What design style do you prefer: simple, modern, luxury, compact?",
+    "Should bathrooms include toilet, washbasin, and shower?",
+    "How many windows should bedrooms have?",
+    "Should bathrooms have ventilation?",
+    "Preferred main entrance direction?",
+    "Preferred style?",
     "Any Vastu preference?",
-    "Any special instructions?"
+    "Any special client requirement?",
+    "Should this generate AutoCAD DXF now?"
+]
+
+STATIC_ANSWERS = [
+    "40 feet",
+    "60 feet",
+    "Duplex house / premium residential concept",
+    "4 bedrooms",
+    "2 bathrooms",
+    "Yes, include one lift",
+    "Yes, include staircase",
+    "Yes, large living room at front",
+    "Yes, dining area near kitchen",
+    "Closed kitchen",
+    "Yes, balcony / sitout at back",
+    "No parking in this demo plan",
+    "Yes, bedrooms should be away from entrance",
+    "Yes",
+    "Yes",
+    "Yes",
+    "Yes",
+    "Yes",
+    "At least one per bedroom",
+    "Yes",
+    "South/front entrance",
+    "Modern simple premium",
+    "No strict Vastu for now",
+    "Make it clean, symmetrical, and client-demo ready",
+    "Yes"
 ]
 
 st.set_page_config(page_title="AI Interior CAD Generator", layout="wide", page_icon="🏗️")
 
-# Custom CSS for a professional look
 st.markdown("""
 <style>
-    .reportview-container {
-        background: #fafafa;
-    }
-    .sidebar .sidebar-content {
-        background: #f0f2f6;
-    }
-    .chat-card {
-        padding: 1.5rem;
-        border-radius: 0.5rem;
-        background-color: #ffffff;
-        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-        margin-bottom: 1rem;
-    }
-    .user-bubble {
-        background-color: #e0f2fe;
-        color: #0369a1;
-        padding: 0.75rem;
-        border-radius: 0.5rem;
-        margin-bottom: 0.5rem;
-        border-left: 4px solid #0284c7;
-    }
-    .bot-bubble {
-        background-color: #f1f5f9;
-        color: #334155;
-        padding: 0.75rem;
-        border-radius: 0.5rem;
-        margin-bottom: 0.5rem;
-        border-left: 4px solid #64748b;
-    }
+.stApp {background: #0f172a;}
+.block-container {padding-top: 2rem;}
+h1,h2,h3,p,span,label {color: #e5e7eb !important;}
+.card {
+    background: #111827;
+    border: 1px solid #334155;
+    border-radius: 18px;
+    padding: 20px;
+    margin-bottom: 14px;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.25);
+}
+.bot {
+    background:#1e293b;
+    border-left:4px solid #38bdf8;
+    padding:12px;
+    border-radius:12px;
+    margin:8px 0;
+}
+.user {
+    background:#172554;
+    border-left:4px solid #818cf8;
+    padding:12px;
+    border-radius:12px;
+    margin:8px 0;
+}
+.small {font-size: 0.9rem; color:#94a3b8 !important;}
 </style>
 """, unsafe_allow_html=True)
 
-def main():
-    st.title("🏗️ AI Interior CAD Generator")
-    st.markdown("##### Generate editable AutoCAD 2D floor plans from design requirements")
-    st.markdown("---")
-
-    if "current_q" not in st.session_state:
-        st.session_state.current_q = len(QUESTIONS)
+def ensure_state():
     if "answers" not in st.session_state:
         st.session_state.answers = [
-            {"question": QUESTIONS[0], "answer": "40 feet"},
-            {"question": QUESTIONS[1], "answer": "60 feet"}
-        ] + [{"question": q, "answer": "Default placeholder"} for q in QUESTIONS[2:]]
+            {"question": q, "answer": a}
+            for q, a in zip(QUESTIONS, STATIC_ANSWERS)
+        ]
     if "final_json" not in st.session_state:
         st.session_state.final_json = None
     if "dxf_path" not in st.session_state:
         st.session_state.dxf_path = None
-    
-    # Sidebar
-    st.sidebar.header("📊 Project Status")
-    progress = st.session_state.current_q / len(QUESTIONS)
-    st.sidebar.progress(progress)
-    st.sidebar.write(f"**Question:** {min(st.session_state.current_q + 1, len(QUESTIONS))} of {len(QUESTIONS)}")
-    st.sidebar.markdown("---")
-    
-    st.sidebar.header("🔌 LM Studio Status")
+    if "used_source" not in st.session_state:
+        st.session_state.used_source = None
+
+def lm_status():
     try:
-        resp = requests.get("http://localhost:1234/v1/models", timeout=2)
-        if resp.status_code == 200:
-            st.sidebar.success("🟢 Connected")
-        else:
-            st.sidebar.warning("🟡 API returned error")
-    except:
-        st.sidebar.error("🔴 Not Running (localhost:1234)")
-        
-    st.sidebar.markdown("---")
-    
-    if st.sidebar.button("🔄 Reset Project", use_container_width=True):
-        st.session_state.current_q = len(QUESTIONS)
-        st.session_state.answers = [
-            {"question": QUESTIONS[0], "answer": "40 feet"},
-            {"question": QUESTIONS[1], "answer": "60 feet"}
-        ] + [{"question": q, "answer": "Default placeholder"} for q in QUESTIONS[2:]]
+        r = requests.get("http://localhost:1234/v1/models", timeout=2)
+        return r.status_code == 200
+    except Exception:
+        return False
+
+def generate():
+    os.makedirs("outputs", exist_ok=True)
+
+    system_prompt, user_prompt = build_gemma_prompt(st.session_state.answers)
+    cad_json, err = generate_cad_json(system_prompt, user_prompt)
+
+    source = "LM Studio / Gemma"
+    if err or not cad_json:
+        cad_json = build_fallback_template(st.session_state.answers)
+        source = "Deterministic template fallback"
+
+    valid, msg = validate_json(cad_json)
+    if not valid:
+        cad_json = build_fallback_template(st.session_state.answers)
+        source = f"Fallback after validation repair: {msg}"
+
+    # In this static demo, prefer template because it is more reliable than 4B LLM coordinates.
+    # Comment these two lines later if you want to force Gemma output.
+    cad_json = build_fallback_template(st.session_state.answers)
+    source = "Static professional duplex template"
+
+    json_path = "outputs/plan.json"
+    dxf_path = "outputs/house_plan.dxf"
+
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(cad_json, f, indent=2)
+
+    generate_dxf(cad_json, dxf_path)
+
+    st.session_state.final_json = cad_json
+    st.session_state.dxf_path = dxf_path
+    st.session_state.used_source = source
+
+ensure_state()
+
+st.title("🏗️ AI Interior CAD Generator")
+st.markdown("Generate editable AutoCAD DXF plans from structured architectural requirements.")
+
+left, right = st.columns([1.2, 0.8])
+
+with left:
+    st.markdown('<div class="card">', unsafe_allow_html=True)
+    st.subheader("💬 Static Requirement Chat")
+    st.markdown('<p class="small">For this version, answers are placeholders for a duplex house: 4 bedrooms, 2 bathrooms, lift, staircase, kitchen, living, dining, and balcony.</p>', unsafe_allow_html=True)
+
+    for item in st.session_state.answers:
+        st.markdown(f'<div class="bot"><b>AI:</b> {item["question"]}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="user"><b>User:</b> {item["answer"]}</div>', unsafe_allow_html=True)
+
+    if st.button("🚀 Generate Perfect 2D CAD", type="primary", use_container_width=True):
+        with st.spinner("Generating JSON and DXF..."):
+            generate()
+            st.success("Generated successfully.")
+    st.markdown('</div>', unsafe_allow_html=True)
+
+with right:
+    st.markdown('<div class="card">', unsafe_allow_html=True)
+    st.subheader("🔌 System Status")
+    if lm_status():
+        st.success("LM Studio connected")
+    else:
+        st.warning("LM Studio not connected. Template fallback will still work.")
+
+    if st.session_state.used_source:
+        st.info(f"Used source: {st.session_state.used_source}")
+
+    if st.button("🔄 Reset", use_container_width=True):
         st.session_state.final_json = None
         st.session_state.dxf_path = None
+        st.session_state.used_source = None
         st.rerun()
+    st.markdown('</div>', unsafe_allow_html=True)
 
-    # Main Area
-    if st.session_state.current_q < len(QUESTIONS):
-        col1, col2 = st.columns([2, 1])
-        
-        with col1:
-            st.subheader("Architectural Requirements")
-            
-            # Display chat history
-            for ans in st.session_state.answers:
-                st.markdown(f'<div class="bot-bubble">🤖 <b>Q:</b> {ans["question"]}</div>', unsafe_allow_html=True)
-                st.markdown(f'<div class="user-bubble">👤 <b>A:</b> {ans["answer"]}</div>', unsafe_allow_html=True)
+if st.session_state.final_json:
+    c1, c2 = st.columns([1,1])
 
-            current_question = QUESTIONS[st.session_state.current_q]
-            st.markdown(f'<div class="bot-bubble">🤖 <b>Q:</b> {current_question}</div>', unsafe_allow_html=True)
-                
-            with st.form("answer_form", clear_on_submit=True):
-                user_input = st.text_input("Your Answer:", placeholder="Type your answer here...")
-                submitted = st.form_submit_button("Submit & Next ➡️", use_container_width=True)
-                if submitted and user_input:
-                    st.session_state.answers.append({
-                        "question": current_question,
-                        "answer": user_input
-                    })
-                    st.session_state.current_q += 1
-                    st.rerun()
-                    
-        with col2:
-            st.info("💡 **Tip:** Be as descriptive as possible to get the best CAD layout.")
-    else:
-        st.subheader("✅ All requirements collected!")
-        
-        if st.session_state.final_json is None:
-            st.info("Click the button below to generate your AutoCAD file using LM Studio.")
-            if st.button("🚀 Generate CAD", type="primary", use_container_width=True):
-                with st.spinner("Generating architectural layout... this may take a moment."):
-                    system_prompt, user_prompt = build_gemma_prompt(st.session_state.answers)
-                    
-                    cad_json, error = generate_cad_json(system_prompt, user_prompt)
-                    used_fallback = False
-                    
-                    if error or not cad_json:
-                        st.warning(f"LM Studio Error: {error}. Using template fallback.")
-                        cad_json = build_fallback_template(st.session_state.answers)
-                        used_fallback = True
-                    else:
-                        is_valid, val_error = validate_json(cad_json)
-                        if not is_valid:
-                            st.warning(f"JSON Validation failed: {val_error}. Using template fallback.")
-                            cad_json = build_fallback_template(st.session_state.answers)
-                            used_fallback = True
-                            
-                    st.session_state.final_json = cad_json
-                    
-                    os.makedirs("outputs", exist_ok=True)
-                    json_path = os.path.join("outputs", "plan.json")
-                    with open(json_path, "w") as f:
-                        json.dump(cad_json, f, indent=2)
-                        
-                    dxf_path = os.path.join("outputs", "house_plan.dxf")
-                    generate_dxf(cad_json, dxf_path)
-                    st.session_state.dxf_path = dxf_path
-                    
-                    if not used_fallback:
-                        st.success("🎉 Successfully generated layout from LM Studio!")
-                    else:
-                        st.success("🎉 Successfully generated layout using default template!")
-                    st.rerun()
-        
-        if st.session_state.final_json is not None:
-            col1, col2 = st.columns([1, 1])
-            
-            with col1:
-                st.subheader("📄 JSON Preview")
-                with st.container(height=400):
-                    st.json(st.session_state.final_json)
-                
-                with open("outputs/plan.json", "rb") as f:
-                    st.download_button(
-                        label="⬇️ Download JSON",
-                        data=f,
-                        file_name="plan.json",
-                        mime="application/json",
-                        use_container_width=True
-                    )
-            
-            with col2:
-                st.subheader("📐 AutoCAD Output")
-                st.info("The DXF file is ready. You can open it in AutoCAD, LibreCAD, or any DXF viewer.")
-                
-                with open(st.session_state.dxf_path, "rb") as f:
-                    st.download_button(
-                        label="⬇️ Download DXF",
-                        data=f,
-                        file_name="house_plan.dxf",
-                        mime="application/dxf",
-                        type="primary",
-                        use_container_width=True
-                    )
+    with c1:
+        st.subheader("📄 Final CAD JSON")
+        st.json(st.session_state.final_json)
 
-if __name__ == "__main__":
-    main()
+        with open("outputs/plan.json", "rb") as f:
+            st.download_button("⬇️ Download JSON", f, file_name="plan.json", mime="application/json", use_container_width=True)
+
+    with c2:
+        st.subheader("📐 AutoCAD DXF")
+        st.success("DXF file ready. Open it in AutoCAD.")
+        with open(st.session_state.dxf_path, "rb") as f:
+            st.download_button("⬇️ Download DXF", f, file_name="house_plan.dxf", mime="application/dxf", use_container_width=True)
